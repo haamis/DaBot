@@ -42,9 +42,10 @@ ytdl_format_options = {
     'default_search': 'auto',
     'source_address': '0.0.0.0',
     # Pin clients: the default 'tv' client's HLS URLs 403 here, with or without
-    # cookies. web/android hand out plain googlevideo URLs that play.
+    # cookies. web/android are SABR-only now (storyboards, no playable audio);
+    # mweb still hands out plain googlevideo URLs that play.
     'extractor_args': {
-        'youtube': {'player_client': ['web', 'android']},
+        'youtube': {'player_client': ['mweb']},
         'youtubepot-bgutilhttp': {'base_url': [POT_PROVIDER_URL]},
     },
 }

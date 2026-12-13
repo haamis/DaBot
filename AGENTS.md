@@ -69,9 +69,9 @@
   excludes accumulated YouTube `ST-*` cookies (oversized headers cause HTTP 413)
   and atomically replaces the output only after a successful export. Keep cookie
   backups and temporary exports out of Git and Docker build contexts.
-- YouTube `player_client` is pinned to `web,android`: the default `tv` client's HLS URLs 403
-  here, with or without cookies (verified 2026-10-30). Test playback, not just extraction,
-  before changing the pin.
+- YouTube `player_client` is pinned to `mweb`: the default `tv` client's HLS URLs 403 here,
+  with or without cookies, and `web,android` went SABR-only (storyboards only, no playable
+  audio) around 2026-12-13. Test playback, not just extraction, before changing the pin.
 - YouTube's SABR experiment can return a URL for only an MP4 init segment (`clen` far below
   `filesize_approx`): ffmpeg exits 0 and plays silence. `extract_info_sync` retries those
   videos with the `web_embedded` client, which still exposes a full audio track. Keep that
