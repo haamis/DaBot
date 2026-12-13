@@ -69,9 +69,14 @@
   excludes accumulated YouTube `ST-*` cookies (oversized headers cause HTTP 413)
   and atomically replaces the output only after a successful export. Keep cookie
   backups and temporary exports out of Git and Docker build contexts.
-- YouTube `player_client` is pinned to `mweb`: the default `tv` client's HLS URLs 403 here,
-  with or without cookies, and `web,android` went SABR-only (storyboards only, no playable
-  audio) around 2026-12-13. Test playback, not just extraction, before changing the pin.
+- YouTube `player_client` is pinned to `tv_simply`: the default `tv` client's HLS URLs 403 here,
+  with or without cookies, and `web,android,mweb` went SABR-only (storyboards or URLs that 403
+  in ffmpeg) around 2026-12-13/14. `tv_simply` still returns format 18 over plain https and
+  plays. Test playback, not just extraction, before changing the pin.
+- PO token fetching is disabled (`youtube:fetch_pot=never`): the bgutil GVS token gets
+  appended to stream URLs as `pot=` and those URLs 403 in ffmpeg (4/4 with token, 0/4 without,
+  same plugin/server version, 2026-12-14). `tv_simply` needs no token, so the pot-provider
+  service is kept only for clients that do. Re-test playback before re-enabling.
 - YouTube's SABR experiment can return a URL for only an MP4 init segment (`clen` far below
   `filesize_approx`): ffmpeg exits 0 and plays silence. `extract_info_sync` retries those
   videos with the `web_embedded` client, which still exposes a full audio track. Keep that

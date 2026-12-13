@@ -42,10 +42,12 @@ ytdl_format_options = {
     'default_search': 'auto',
     'source_address': '0.0.0.0',
     # Pin clients: the default 'tv' client's HLS URLs 403 here, with or without
-    # cookies. web/android are SABR-only now (storyboards, no playable audio);
-    # mweb still hands out plain googlevideo URLs that play.
+    # cookies. web/android/mweb are SABR-only now (storyboards or URLs ffmpeg
+    # 403s on); tv_simply still hands out plain googlevideo URLs that play.
+    # fetch_pot=never: bgutil GVS tokens get attached as `pot=` and those URLs
+    # 403 in ffmpeg every time; tv_simply needs no token.
     'extractor_args': {
-        'youtube': {'player_client': ['mweb']},
+        'youtube': {'player_client': ['tv_simply'], 'fetch_pot': ['never']},
         'youtubepot-bgutilhttp': {'base_url': [POT_PROVIDER_URL]},
     },
 }
