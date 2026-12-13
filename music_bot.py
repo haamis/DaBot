@@ -41,16 +41,13 @@ ytdl_format_options = {
     'no_warnings': False,
     'default_search': 'auto',
     'source_address': '0.0.0.0',
-    # Pin clients: with valid cookies, web_safari returns HLS URLs that play
-    # (including age-gated videos); tv_simply does not support cookies, so
-    # yt-dlp skips it when the cookie file is loaded and it remains the
-    # anonymous fallback (format 18 over plain https). The default 'tv'
-    # client's HLS URLs 403 here, and web/android/mweb are SABR-only
-    # (storyboards or URLs ffmpeg 403s on).
+    # Anonymous first: tv_simply returns format 18 over plain https. Cookies are
+    # only used for age-restricted videos, where web_music returns a playable
+    # format (web/web_safari are SABR-only here, with or without cookies).
     # fetch_pot=never: bgutil GVS tokens get attached as `pot=` and those URLs
     # 403 in ffmpeg every time; these clients need no token.
     'extractor_args': {
-        'youtube': {'player_client': ['web_safari', 'tv_simply'], 'fetch_pot': ['never']},
+        'youtube': {'player_client': ['tv_simply'], 'fetch_pot': ['never']},
         'youtubepot-bgutilhttp': {'base_url': [POT_PROVIDER_URL]},
     },
 }
@@ -58,9 +55,8 @@ ytdl_format_options = {
 # Ignore a missing or empty cookie file: Docker creates an empty directory for a
 # missing bind-mount source, and yt-dlp then fails every extraction on it.
 COOKIE_FILE = './cookies.txt'
-if os.path.isfile(COOKIE_FILE) and os.path.getsize(COOKIE_FILE) > 0:
-    ytdl_format_options['cookiefile'] = COOKIE_FILE
-elif os.path.exists(COOKIE_FILE):
+COOKIES_AVAILABLE = os.path.isfile(COOKIE_FILE) and os.path.getsize(COOKIE_FILE) > 0
+if not COOKIES_AVAILABLE and os.path.exists(COOKIE_FILE):
     print(f"[WARNING] Ignoring unusable cookie file '{COOKIE_FILE}'; videos that need login may fail to load.")
 
 # --- FFmpeg Audio Filter Options ---
@@ -275,18 +271,33 @@ def extract_info_sync(url: str, download: bool = False, flat: bool = False) -> O
     instances are not thread-safe and its constructor mutates the options
     dict it is given, and this runs on a shared executor pool.
 
-    When YouTube rejects the cookie file, retries anonymously: stale cookies
-    still extract, but the stream URLs they hand out 403 in ffmpeg.
+    Extracts anonymously so normal videos keep the reliable tv_simply client.
+    Cookies are only tried when the anonymous attempt is age-restricted, where
+    web_music exposes a playable format; stale cookies there raise the original
+    age-restriction error instead of returning URLs that 403 in ffmpeg.
     """
     options = {**ytdl_format_options}
     if flat:
         options.update(extract_flat=True, noplaylist=False)
-    data, cookies_rejected, error = _extract_once(url, options, download)
-    if cookies_rejected and 'cookiefile' in options:
-        print("[WARNING] YouTube rejected the cookie file; retrying without cookies.")
-        options.pop('cookiefile')
-        retried, _, error = _extract_once(url, options, download)
-        data = retried or data
+    options.pop('cookiefile', None)
+    try:
+        data, _, error = _extract_once(url, options, download)
+    except AgeRestrictedError as age_error:
+        if not COOKIES_AVAILABLE:
+            raise
+        print("[WARNING] Age-restricted; retrying with cookies.")
+        auth_options = {
+            **options,
+            'cookiefile': COOKIE_FILE,
+            'extractor_args': {
+                **options.get('extractor_args', {}),
+                'youtube': {'player_client': ['web_music'], 'fetch_pot': ['never']},
+            },
+        }
+        data, cookies_rejected, error = _extract_once(url, auth_options, download)
+        if cookies_rejected:
+            print("[WARNING] YouTube rejected the cookie file; cannot load age-restricted video.")
+            raise age_error
     if has_truncated_stream(data):
         # Only the embedded clients still expose a full audio stream for these
         # videos; cookies make that extraction fail ("video unavailable").
@@ -298,7 +309,6 @@ def extract_info_sync(url: str, download: bool = False, flat: bool = False) -> O
                 'youtube': {'player_client': ['web_embedded']},
             },
         }
-        fallback_options.pop('cookiefile', None)
         retried, _, error = _extract_once(url, fallback_options, download)
         data = retried or data
     if error and not data:

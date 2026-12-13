@@ -25,8 +25,8 @@ class TestAgeRestrictedDetection(unittest.TestCase):
         self.assertFalse(is_age_restricted_error(Exception('Unable to extract page config')))
 
 
-class TestStaleCookieFallback(unittest.TestCase):
-    def _run(self, warn_on_cookie_use):
+class TestAgeRestrictedCookieFallback(unittest.TestCase):
+    def test_extracts_anonymously_by_default(self):
         calls = []
 
         class FakeYDL:
@@ -35,25 +35,18 @@ class TestStaleCookieFallback(unittest.TestCase):
                 calls.append(options)
 
             def extract_info(self, url, download=False):
-                if self.options.get('cookiefile') and warn_on_cookie_use:
-                    self.options['logger'].warning(
-                        f"WARNING: [youtube] The provided YouTube account {STALE_COOKIE_MARKER}.")
-                return {'url': f"stream-{self.options.get('cookiefile')}"}
+                return {'url': 'stream-anonymous'}
 
         with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
                 patch.dict(music_bot.ytdl_format_options, {'cookiefile': './cookies.txt'}):
             info = extract_info_sync('https://example.com/watch?v=x')
-        return calls, info
 
-    def test_retries_anonymously_when_cookies_rejected(self):
-        calls, info = self._run(warn_on_cookie_use=True)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0]['cookiefile'], './cookies.txt')
-        self.assertNotIn('cookiefile', calls[1])
-        # The returned stream URL must come from the cookieless retry.
-        self.assertEqual(info['url'], 'stream-None')
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn('cookiefile', calls[0])
+        self.assertEqual(calls[0]['extractor_args']['youtube']['player_client'], ['tv_simply'])
+        self.assertEqual(info['url'], 'stream-anonymous')
 
-    def test_keeps_first_result_when_retry_fails(self):
+    def test_retries_with_cookies_when_age_restricted(self):
         calls = []
 
         class FakeYDL:
@@ -63,29 +56,41 @@ class TestStaleCookieFallback(unittest.TestCase):
 
             def extract_info(self, url, download=False):
                 if self.options.get('cookiefile'):
-                    # Both pinned clients warn; only one line should be printed.
-                    self.options['logger'].warning(f"WARNING: {STALE_COOKIE_MARKER}")
-                    self.options['logger'].warning(f"WARNING: {STALE_COOKIE_MARKER}")
-                    return {'url': 'stream-cookies'}
-                raise RuntimeError('retry boom')
+                    return {'url': 'stream-with-cookies'}
+                raise RuntimeError(
+                    'Sign in to confirm your age. This video may be inappropriate for some users.')
 
         with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
-                patch.dict(music_bot.ytdl_format_options, {'cookiefile': './cookies.txt'}), \
-                patch('builtins.print') as printed:
+                patch.object(music_bot, 'COOKIES_AVAILABLE', True), \
+                patch.dict(music_bot.ytdl_format_options, {}):
             info = extract_info_sync('https://example.com/watch?v=x')
 
         self.assertEqual(len(calls), 2)
-        self.assertEqual(info['url'], 'stream-cookies')
-        lines = [str(call.args[0]) for call in printed.call_args_list if call.args]
-        self.assertEqual(sum(STALE_COOKIE_MARKER in line for line in lines), 1)
-        self.assertFalse(any('extraction error' in line for line in lines))
+        self.assertNotIn('cookiefile', calls[0])
+        self.assertEqual(calls[1]['cookiefile'], music_bot.COOKIE_FILE)
+        self.assertEqual(calls[1]['extractor_args']['youtube']['player_client'], ['web_music'])
+        self.assertEqual(info['url'], 'stream-with-cookies')
 
-    def test_no_retry_when_cookies_accepted(self):
-        calls, info = self._run(warn_on_cookie_use=False)
+    def test_age_restriction_without_cookies_raises(self):
+        calls = []
+
+        class FakeYDL:
+            def __init__(self, options):
+                calls.append(options)
+
+            def extract_info(self, url, download=False):
+                raise RuntimeError(
+                    'Sign in to confirm your age. This video may be inappropriate for some users.')
+
+        with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
+                patch.object(music_bot, 'COOKIES_AVAILABLE', False), \
+                patch.dict(music_bot.ytdl_format_options, {}):
+            with self.assertRaises(music_bot.AgeRestrictedError):
+                extract_info_sync('https://example.com/watch?v=x')
+
         self.assertEqual(len(calls), 1)
-        self.assertEqual(info['url'], 'stream-./cookies.txt')
 
-    def test_no_retry_without_cookie_file(self):
+    def test_stale_cookies_on_age_gate_raise_original_error(self):
         calls = []
 
         class FakeYDL:
@@ -94,13 +99,19 @@ class TestStaleCookieFallback(unittest.TestCase):
                 calls.append(options)
 
             def extract_info(self, url, download=False):
-                self.options['logger'].warning(f"WARNING: {STALE_COOKIE_MARKER}")
-                return {'url': 'stream'}
+                if self.options.get('cookiefile'):
+                    self.options['logger'].warning(f"WARNING: {STALE_COOKIE_MARKER}")
+                    return {'url': 'stream-stale'}
+                raise RuntimeError(
+                    'Sign in to confirm your age. This video may be inappropriate for some users.')
 
         with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
-                patch.dict(music_bot.ytdl_format_options, {}, clear=True):
-            extract_info_sync('https://example.com/watch?v=x')
-        self.assertEqual(len(calls), 1)
+                patch.object(music_bot, 'COOKIES_AVAILABLE', True), \
+                patch.dict(music_bot.ytdl_format_options, {}):
+            with self.assertRaises(music_bot.AgeRestrictedError):
+                extract_info_sync('https://example.com/watch?v=x')
+
+        self.assertEqual(len(calls), 2)
 
 
 class TestTruncatedStreamFallback(unittest.TestCase):
