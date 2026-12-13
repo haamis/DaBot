@@ -57,26 +57,32 @@
 - yt-dlp warnings are not suppressed (`no_warnings: False`) so stale cookie files, provider
   version mismatches and extraction problems show up in `docker compose logs`. Do not re-add
   `no_warnings: True`; that hid every one of those.
-- yt-dlp 403/age-restriction errors are stale-`cookies.txt` problems, not reconnect issues;
-  the user maintains `cookies.txt` (gitignored). A missing or empty `cookies.txt` is ignored
-  (no `cookiefile` set) so a fresh Docker bind mount can't break every extraction; auth-gated
+- Age-restriction errors mean `cookies.txt` is missing or stale; playback 403s can also mean
+  the pinned client handed out a URL the CDN rejects, not a reconnect issue. The user
+  maintains `cookies.txt` (gitignored). A missing or empty `cookies.txt` is ignored (no
+  `cookiefile` set) so a fresh Docker bind mount can't break every extraction; auth-gated
   videos then just fail to load.
 - Stale cookies still extract successfully but hand out URLs that 403 in ffmpeg, so
   `extract_info_sync` retries once without the cookie file when yt-dlp warns "cookies are no
   longer valid". The warning stays visible (it means refresh `cookies.txt`); the retry is a
   fallback, not a fix. Tests in `test/test_ytdlp_errors.py`.
-- Export cookies on the Firefox desktop with `scripts/export-cookies.py`. It
-  excludes accumulated YouTube `ST-*` cookies (oversized headers cause HTTP 413)
-  and atomically replaces the output only after a successful export. Keep cookie
-  backups and temporary exports out of Git and Docker build contexts.
-- YouTube `player_client` is pinned to `tv_simply`: the default `tv` client's HLS URLs 403 here,
-  with or without cookies, and `web,android,mweb` went SABR-only (storyboards or URLs that 403
-  in ffmpeg) around 2026-12-13/14. `tv_simply` still returns format 18 over plain https and
-  plays. Test playback, not just extraction, before changing the pin.
+- Export cookies on the Firefox desktop from a dedicated profile with a cookie extension
+  (the extension reads the live cookie store), then never browse YouTube in that profile
+  again. `scripts/export-cookies.py` reads Firefox's on-disk sqlite and can export stale
+  values while Firefox is running; use it only with Firefox closed. Keep cookie backups and
+  temporary exports out of Git and Docker build contexts.
+- YouTube `player_client` is `web_safari,tv_simply`: with valid cookies, yt-dlp skips
+  `tv_simply` (it does not support cookies) and `web_safari` returns HLS URLs that play,
+  including age-gated videos. Without cookies, `tv_simply` returns format 18 over plain
+  https and plays. The default `tv` client's HLS URLs 403 here, `web`/`mweb`/`tv` hand out
+  format 18 URLs that 403 with cookies (2026-12-14), and `web`/`android`/`mweb` are SABR-only
+  without cookies. The `Skipping client "tv_simply" since it does not support cookies` warning
+  is expected when the cookie file is loaded. Test playback, not just extraction, before
+  changing the pin.
 - PO token fetching is disabled (`youtube:fetch_pot=never`): the bgutil GVS token gets
   appended to stream URLs as `pot=` and those URLs 403 in ffmpeg (4/4 with token, 0/4 without,
-  same plugin/server version, 2026-12-14). `tv_simply` needs no token, so the pot-provider
-  service is kept only for clients that do. Re-test playback before re-enabling.
+  same plugin/server version, 2026-12-14). The pinned clients need no token, so the
+  pot-provider service is kept only for clients that do. Re-test playback before re-enabling.
 - YouTube's SABR experiment can return a URL for only an MP4 init segment (`clen` far below
   `filesize_approx`): ffmpeg exits 0 and plays silence. `extract_info_sync` retries those
   videos with the `web_embedded` client, which still exposes a full audio track. Keep that

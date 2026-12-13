@@ -41,13 +41,16 @@ ytdl_format_options = {
     'no_warnings': False,
     'default_search': 'auto',
     'source_address': '0.0.0.0',
-    # Pin clients: the default 'tv' client's HLS URLs 403 here, with or without
-    # cookies. web/android/mweb are SABR-only now (storyboards or URLs ffmpeg
-    # 403s on); tv_simply still hands out plain googlevideo URLs that play.
+    # Pin clients: with valid cookies, web_safari returns HLS URLs that play
+    # (including age-gated videos); tv_simply does not support cookies, so
+    # yt-dlp skips it when the cookie file is loaded and it remains the
+    # anonymous fallback (format 18 over plain https). The default 'tv'
+    # client's HLS URLs 403 here, and web/android/mweb are SABR-only
+    # (storyboards or URLs ffmpeg 403s on).
     # fetch_pot=never: bgutil GVS tokens get attached as `pot=` and those URLs
-    # 403 in ffmpeg every time; tv_simply needs no token.
+    # 403 in ffmpeg every time; these clients need no token.
     'extractor_args': {
-        'youtube': {'player_client': ['tv_simply'], 'fetch_pot': ['never']},
+        'youtube': {'player_client': ['web_safari', 'tv_simply'], 'fetch_pot': ['never']},
         'youtubepot-bgutilhttp': {'base_url': [POT_PROVIDER_URL]},
     },
 }
