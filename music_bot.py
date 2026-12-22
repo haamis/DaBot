@@ -41,9 +41,9 @@ ytdl_format_options = {
     'no_warnings': False,
     'default_search': 'auto',
     'source_address': '0.0.0.0',
-    # Anonymous first: tv_simply returns format 18 over plain https. Cookies are
-    # only used for age-restricted videos, where web_music returns a playable
-    # format (web/web_safari are SABR-only here, with or without cookies).
+    # Anonymous first: tv_simply returns format 18 over plain https. If that
+    # fails (YouTube asks for sign-in or age verification), retry with cookies
+    # using web_music then mweb; web/web_safari are SABR-only here.
     # fetch_pot=never: bgutil GVS tokens get attached as `pot=` and those URLs
     # 403 in ffmpeg every time; these clients need no token.
     'extractor_args': {
@@ -272,32 +272,45 @@ def extract_info_sync(url: str, download: bool = False, flat: bool = False) -> O
     dict it is given, and this runs on a shared executor pool.
 
     Extracts anonymously so normal videos keep the reliable tv_simply client.
-    Cookies are only tried when the anonymous attempt is age-restricted, where
-    web_music exposes a playable format; stale cookies there raise the original
-    age-restriction error instead of returning URLs that 403 in ffmpeg.
+    If that fails (sign-in required / age-restricted), retries with cookies using
+    web_music then mweb; stale cookies are rejected instead of returning URLs
+    that 403 in ffmpeg.
     """
     options = {**ytdl_format_options}
     if flat:
         options.update(extract_flat=True, noplaylist=False)
     options.pop('cookiefile', None)
+    age_error = None
     try:
         data, _, error = _extract_once(url, options, download)
-    except AgeRestrictedError as age_error:
-        if not COOKIES_AVAILABLE:
-            raise
-        print("[WARNING] Age-restricted; retrying with cookies.")
-        auth_options = {
-            **options,
-            'cookiefile': COOKIE_FILE,
-            'extractor_args': {
-                **options.get('extractor_args', {}),
-                'youtube': {'player_client': ['web_music'], 'fetch_pot': ['never']},
-            },
-        }
-        data, cookies_rejected, error = _extract_once(url, auth_options, download)
-        if cookies_rejected:
-            print("[WARNING] YouTube rejected the cookie file; cannot load age-restricted video.")
-            raise age_error
+    except AgeRestrictedError as caught:
+        data, error, age_error = None, caught, caught
+
+    if data is None and COOKIES_AVAILABLE:
+        for client in ('web_music', 'mweb'):
+            print(f"[WARNING] Extraction failed; retrying with cookies ({client}).")
+            auth_options = {
+                **options,
+                'cookiefile': COOKIE_FILE,
+                'extractor_args': {
+                    **options.get('extractor_args', {}),
+                    'youtube': {'player_client': [client], 'fetch_pot': ['never']},
+                },
+            }
+            try:
+                data, cookies_rejected, error = _extract_once(url, auth_options, download)
+            except AgeRestrictedError as caught:
+                data, error = None, caught
+                continue
+            if cookies_rejected:
+                print("[WARNING] YouTube rejected the cookie file; cannot authenticate.")
+                data = None
+                break
+            if data:
+                break
+
+    if data is None and age_error is not None:
+        raise age_error
     if has_truncated_stream(data):
         # Only the embedded clients still expose a full audio stream for these
         # videos; cookies make that extraction fail ("video unavailable").

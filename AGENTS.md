@@ -57,24 +57,26 @@
 - yt-dlp warnings are not suppressed (`no_warnings: False`) so stale cookie files, provider
   version mismatches and extraction problems show up in `docker compose logs`. Do not re-add
   `no_warnings: True`; that hid every one of those.
-- Age-restricted videos need `cookies.txt`; normal playback works without it. A missing or
-  empty cookie file is ignored (`COOKIES_AVAILABLE` false) so a fresh Docker bind mount can't
-  break every extraction; age-gated videos then fail with the age-restriction message.
-- Cookies are only used for the age-restricted retry, where `web_music` returns format 18.
-  If yt-dlp rejects the cookie file there, `extract_info_sync` raises the original
-  age-restriction error instead of returning URLs that 403 in ffmpeg. The stale-cookie
-  warning stays visible (it means refresh `cookies.txt`). Tests in `test/test_ytdlp_errors.py`.
+- Anonymous YouTube extraction sometimes asks to sign in or hits an age gate. Cookies are
+  tried on any extraction failure, first with `web_music` then `mweb`; a missing or empty
+  cookie file is ignored (`COOKIES_AVAILABLE` false) so a fresh Docker bind mount can't break
+  every extraction.
+- If yt-dlp rejects the cookie file, `extract_info_sync` does not use the extracted URLs
+  (stale cookies hand out URLs that 403 in ffmpeg); an original age-restriction error is
+  raised. The stale-cookie warning stays visible (it means refresh `cookies.txt`). Tests in
+  `test/test_ytdlp_errors.py`.
 - Export cookies on the Firefox desktop from a dedicated profile with a cookie extension
   (the extension reads the live cookie store), then never browse YouTube in that profile
   again. `scripts/export-cookies.py` reads Firefox's on-disk sqlite and can export stale
   values while Firefox is running; use it only with Firefox closed. Keep cookie backups and
   temporary exports out of Git and Docker build contexts.
-- YouTube extraction is anonymous first with `tv_simply` (format 18 over plain https). Only
-  an age-restriction error triggers a cookie retry with `web_music` (also format 18). This
-  keeps cookies out of normal playback: `web`/`web_safari` are SABR-only here, with or
-  without cookies, and `mweb`/`tv` hand out format 18 URLs that 403 with cookies
-  (2026-12-14). `tv_simply` does not support cookies, so it cannot be used in the age-gated
-  retry. Test playback, not just extraction, before changing the pin.
+- YouTube extraction is anonymous first with `tv_simply` (format 18 over plain https). If it
+  fails, cookies are tried with `web_music`, then `mweb`; each client is a separate attempt,
+  because `web_music` returns "Video unavailable" for some age-gated videos while `mweb`
+  works (2026-12-22). `web`/`web_safari` are SABR-only here, with or without cookies, and
+  `mweb`/`tv` hand out format 18 URLs that 403 for some videos. `tv_simply` does not support
+  cookies, so it cannot be used in the authenticated retry. Test playback, not just
+  extraction, before changing the pin.
 - PO token fetching is disabled (`youtube:fetch_pot=never`): the bgutil GVS token gets
   appended to stream URLs as `pot=` and those URLs 403 in ffmpeg (4/4 with token, 0/4 without,
   same plugin/server version, 2026-12-14). The pinned clients need no token, so the

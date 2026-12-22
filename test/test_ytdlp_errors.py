@@ -25,7 +25,7 @@ class TestAgeRestrictedDetection(unittest.TestCase):
         self.assertFalse(is_age_restricted_error(Exception('Unable to extract page config')))
 
 
-class TestAgeRestrictedCookieFallback(unittest.TestCase):
+class TestCookieFallback(unittest.TestCase):
     def test_extracts_anonymously_by_default(self):
         calls = []
 
@@ -70,6 +70,56 @@ class TestAgeRestrictedCookieFallback(unittest.TestCase):
         self.assertEqual(calls[1]['cookiefile'], music_bot.COOKIE_FILE)
         self.assertEqual(calls[1]['extractor_args']['youtube']['player_client'], ['web_music'])
         self.assertEqual(info['url'], 'stream-with-cookies')
+
+    def test_retries_with_cookies_when_sign_in_required(self):
+        calls = []
+
+        class FakeYDL:
+            def __init__(self, options):
+                self.options = options
+                calls.append(options)
+
+            def extract_info(self, url, download=False):
+                if self.options.get('cookiefile'):
+                    return {'url': 'stream-with-cookies'}
+                raise RuntimeError(
+                    'Please sign in. This helps protect our community.')
+
+        with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
+                patch.object(music_bot, 'COOKIES_AVAILABLE', True), \
+                patch.dict(music_bot.ytdl_format_options, {}):
+            info = extract_info_sync('https://example.com/watch?v=x')
+
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('cookiefile', calls[0])
+        self.assertEqual(calls[1]['extractor_args']['youtube']['player_client'], ['web_music'])
+        self.assertEqual(info['url'], 'stream-with-cookies')
+
+    def test_falls_back_to_second_auth_client(self):
+        calls = []
+
+        class FakeYDL:
+            def __init__(self, options):
+                self.options = options
+                calls.append(options)
+
+            def extract_info(self, url, download=False):
+                if not self.options.get('cookiefile'):
+                    raise RuntimeError(
+                        'Sign in to confirm your age. This video may be inappropriate for some users.')
+                if self.options['extractor_args']['youtube']['player_client'] == ['web_music']:
+                    return None
+                return {'url': 'stream-mweb'}
+
+        with patch.object(music_bot.yt_dlp, 'YoutubeDL', FakeYDL), \
+                patch.object(music_bot, 'COOKIES_AVAILABLE', True), \
+                patch.dict(music_bot.ytdl_format_options, {}):
+            info = extract_info_sync('https://example.com/watch?v=x')
+
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1]['extractor_args']['youtube']['player_client'], ['web_music'])
+        self.assertEqual(calls[2]['extractor_args']['youtube']['player_client'], ['mweb'])
+        self.assertEqual(info['url'], 'stream-mweb')
 
     def test_age_restriction_without_cookies_raises(self):
         calls = []
